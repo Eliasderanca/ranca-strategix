@@ -471,6 +471,7 @@ select,input[type=text],input[type=number],input[type=date],input[type=time],tex
 .heute-head{margin-bottom:12px;justify-content:flex-end}.heute-head:not(:has(*)){display:none}
 @media (min-width:821px){.chatcard{flex:1;min-height:0;display:flex;flex-direction:column}.chatcard .chat{flex:1;min-height:0;max-height:none}}
 .radar-sm svg{max-width:270px!important}
+.clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 @media (min-width:821px) and (max-height:860px){h1{font-size:38px}.main{padding-block:22px 20px}.dash-verse{display:none}
   .rail{padding:16px 12px}.rail .brand{padding:2px 10px 4px}.rail .addbtn{padding:8px 14px}.nav a{padding:2px 8px;font-size:13px}.nav a .ni{width:25px;height:25px}.nav a svg{width:14px;height:14px}}
 /* ============ Prop-Konten: Übersicht und Szenarien ============ */
@@ -956,15 +957,15 @@ function vMarket(){
     <div class="small muted" style="margin-top:8px">Vortag ${fmtN(x.prev)}</div>
     ${x.note||x.pre?`<details class="more"><summary>Warum?</summary><p class="small" style="margin:6px 0 0">${x.pre?'<b>Vorbörslich:</b> '+esc(x.pre)+'<br>':''}${esc(x.note||'')}</p></details>`:''}</div>`};
   const dir={up:['▲','win'],down:['▼','loss'],flat:['–','']},impC={hoch:'var(--loss)',mittel:'var(--warn)',niedrig:'var(--faint)'};
-  return head+reminderHTML()+riskBar()+ciBanner()+`
-  <div class="tabpane" data-tab="lage" data-tl="Überblick">
+  return head+reminderHTML()+`
+  <div class="tabpane" data-tab="lage" data-tl="Überblick">${riskBar()}${ciBanner()}
   <div class="mkt-hero">
    <div class="mood"><div class="face" style="background:${fc}">${sc>0?'+':''}${sc}</div><div style="flex:1;min-width:0"><div class="row" style="justify-content:space-between"><b style="font-size:17px">${esc(sent.label||'')}</b><span class="small muted">Marktstimmung</span></div><div class="gauge" role="img" aria-label="Stimmung ${sc} von -100 bis 100"><i style="left:${(sc+100)/2}%"></i></div><div class="gauge-l"><span>Angst</span><span>Neutral</span><span>Gier</span></div></div></div>
   </div>
   <p style="font-size:17px;margin:0 0 4px;max-width:70ch">${esc(first)}</p>
   ${rest||sent.text?`<details class="more" style="margin-bottom:16px"><summary>Mehr lesen</summary><p class="small muted" style="margin:6px 0 0;max-width:70ch">${esc(rest)} ${esc(sent.text||'')}</p></details>`:'<div style="height:16px"></div>'}
   <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-bottom:16px">${(b.instruments||[]).map(card).join('')}</div>
-  </div><div class="tabpane" data-tab="heute" data-tl="Für dich heute">${mindCard(prePick(TODAY()),'Mindset für heute',{cls:'top'})}
+  </div><div class="tabpane" data-tab="trend" data-tl="Trend & Setups">${trendSetupsHTML(b)}</div><div class="tabpane" data-tab="heute" data-tl="Für dich heute">${mindCard(prePick(TODAY()),'Mindset für heute',{cls:'top'})}
   ${b.tradingNote?`<div class="callout" style="margin-bottom:16px"><svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" style="flex:none;margin-top:2px"><path d="M10 2.5l6 2.5v4.5c0 4-2.6 6.6-6 8-3.4-1.4-6-4-6-8V5z"/><path d="M7.5 10l2 2 3-3.5"/></svg><div><div class="lbl">Für deinen Handel heute</div><div style="margin-top:2px">${esc(b.tradingNote)}</div></div></div>`:''}
   </div><div class="tabpane" data-tab="events" data-tl="Ereignisse & Termine"><div class="grid g-2" style="margin-bottom:16px">
    <div><h2>Was den Preis bewegt hat</h2><div class="list">${(b.events||[]).map(e=>`<details class="li"><summary><span style="flex:1;min-width:0;font-weight:600">${esc(e.title)}</span><span class="row" style="gap:4px;flex-wrap:nowrap">${(e.impact||[]).filter(i=>i.dir!=='flat').map(i=>`<span class="chip ${(dir[i.dir]||dir.flat)[1]}">${esc(INS_KEY[i.key]||i.key)} ${(dir[i.dir]||dir.flat)[0]}</span>`).join('')}</span></summary><div class="body">${esc(e.text||'')}</div></details>`).join('')||'<div class="li-row muted">Keine besonderen Ereignisse.</div>'}</div></div>
@@ -974,6 +975,23 @@ function vMarket(){
   </div><div class="tabpane" data-tab="verlauf" data-tl="Verlauf & Quellen">${bs.length>1?`<h2>Verlauf</h2><div class="list" style="margin-bottom:16px"><div class="tbl-wrap"><table><thead><tr><th>Tag</th>${(b.instruments||[]).map(x=>`<th class="num">${esc(INS_KEY[x.key]||x.name)}</th>`).join('')}<th>Stimmung</th></tr></thead><tbody>${bs.slice(0,10).map(r=>`<tr><td>${dLabel(r.id)}</td>${(b.instruments||[]).map(x=>{const y=(r.instruments||[]).find(z=>z.key===x.key);return `<td class="num ${y?cls(y.change):''}">${y?sgn(y.changePct)+' %':'–'}</td>`}).join('')}<td>${esc(r.sentiment?.label||'')}</td></tr>`).join('')}</tbody></table></div></div>`:''}
   ${(b.sources||[]).length?`<details class="more src"><summary>Quellen (${b.sources.length})</summary><div class="small" style="margin-top:6px">${b.sources.map(x=>`<a href="${/^https:\/\//.test(x.url||'')?esc(x.url):'#'}" target="_blank" rel="noopener">${esc(x.title)}</a>`).join(' · ')}<br>Kurse können je nach Quelle und Uhrzeit leicht abweichen. Keine Anlageberatung.</div></details>`:''}</div>`;
 }
+
+/* ============ Markt-Lage: Trend (Tag, 1 Stunde) und passende Setups aus dem eigenen Playbook ============ */
+const MKT_NAMES={nasdaq:['Nasdaq-100','NQ-Future'],dax:['DAX','Index'],gold:['Gold','GC-Future']};
+function trendChip(t){if(!t||!t.dir)return '<span class="chip">–</span>';const m={long:['win','▲ Long'],short:['loss','▼ Short'],'seitwärts':['warn','◆ Seitwärts']}[t.dir];return `<span class="chip ${m[0]}" title="${esc(t.reason||'')}">${m[1]}</span>`}
+function trendSetupsHTML(b){const M=b&&b.market;
+  if(!M||!M.instruments)return `<div class="card">${emptyBox('Trend und Setups kommen mit dem nächsten Briefing','Ab dem nächsten Morgen-Briefing (Mo–Fr 07:16) holt Strategix die Tages-, 1-Stunden- und 5-Minuten-Kerzen. Daraus berechnet die App den Trend, deine Level und welches Setup aus deinem Playbook heute passt.')}</div>`;
+  const nf=x=>x==null?'–':fmtN(x,2);
+  const card=k=>{const inst=M.instruments[k];if(!inst)return '';const [nm,sub]=MKT_NAMES[k]||[k,''];
+    if(inst.error)return `<div class="card"><b>${nm}</b><div class="small muted">Keine Kursdaten: ${esc(inst.error)}</div></div>`;
+    const ms=RS.marketStructure(inst),plan=RS.setupPlan(ms,S.playbooks),P=ms.profile,L=ms.levels;
+    return `<div class="card" style="display:flex;flex-direction:column;gap:10px"><div class="row" style="justify-content:space-between"><div><b style="font-size:17px">${nm}</b> <span class="small muted">${sub}</span></div><b class="mono">${nf(ms.price)}</b></div>
+     <div class="row" style="gap:6px"><span class="small muted">Tag</span>${trendChip(ms.daily)}<span class="small muted" style="margin-left:6px">1 Std.</span>${trendChip(ms.h1)}</div>
+     <div class="small" style="line-height:1.55"><span class="muted">Widerstand</span> <b class="mono">${L.above.map(nf).join(' · ')||'–'}</b><br><span class="muted">Support</span> <b class="mono">${L.below.map(nf).join(' · ')||'–'}</b><br>${P?`<span class="muted">${P.tpo?'Zeit-Profil':'Volumen-Profil'} ${ms.sessionDate?dLabel(ms.sessionDate):''}</span> VAH <b class="mono">${nf(P.vah)}</b> · POC <b class="mono">${nf(P.poc)}</b> · VAL <b class="mono">${nf(P.val)}</b><br>`:''}${ms.prevDay?`<span class="muted">Vortag</span> H <b class="mono">${nf(ms.lastDay.high)}</b> · T <b class="mono">${nf(ms.lastDay.low)}</b>`:''}</div>
+     <div class="stack" style="gap:6px">${plan.map(x=>`<div class="mini" style="display:block;padding:8px 12px"><div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:6px"><b style="font-size:13.5px">${esc(x.playbook)}</b><span class="row" style="gap:4px;flex-wrap:nowrap"><span class="chip ${x.dir==='Long'?'win':x.dir==='Short'?'loss':''}">${x.dir}</span><span class="chip ${x.grade==='A'?'gold':''}">${x.grade}</span></span></div>
+       <div class="small mono" style="margin:4px 0">${x.zone2!=null?`Zonen ${nf(x.zone)} / ${nf(x.zone2)}`:`Zone ${nf(x.zone)}`}${x.target!=null?` → Ziel ${nf(x.target)}`:''}${x.rr!=null?` · ${fmtN(x.rr,1)} R${x.minRR&&x.rr<x.minRR?' <span class="chip loss">unter Mindest-CRV '+x.minRR+'</span>':''}`:''}</div><div class="small muted clamp2" title="${esc(x.why)}">${esc(x.why)}</div></div>`).join('')||'<div class="small muted">Kein Setup aus deinem Playbook passt. Heute zuschauen ist auch ein Plan.</div>'}</div></div>`};
+  return `<div class="grid g-3" style="align-items:start">${['nasdaq','gold','dax'].map(card).join('')}</div>
+   <div class="small muted" style="margin-top:10px">Trend: Kurs gegenüber EMA 20/50 und Steigung. Level: Swing-Hochs/-Tiefs der Stunden-Kerzen. Value Area aus der letzten Session. Kerzen von ${esc(M.source||'Yahoo Finance')}, Stand ${esc(String(M.fetchedAt||'').replace('T',' ').slice(0,16))}. Abgleich mit deinem Playbook, keine Anlageberatung. A = passt am besten, B = nur mit Bestätigung und halber Größe.</div>`}
 
 /* ============ Risk-Engine im UI ============ */
 const ST={GREEN:{t:'GRÜN',c:'var(--win)',bg:'var(--win-soft)',d:'Normal handeln, nach Plan.'},YELLOW:{t:'GELB',c:'var(--warn)',bg:'var(--warn-soft)',d:'Vorsicht. Nur A-Setups.'},RED:{t:'ROT',c:'var(--loss)',bg:'var(--loss-soft)',d:'Session beendet.'}};
@@ -1555,6 +1573,8 @@ function coachContext(){
    tagesplanHeute:(()=>{const dp=DP(TODAY());return dp?{pause:!!dp.off,notiz:dp.note||'',konten:Object.entries(dp.items||{}).map(([id,it])=>({konto:AC(id)?.name||id,risiko:it.risk,ziel:it.target}))}:null})(),
    tiltChecksHeute:S.tilt_checks.filter(c=>c.date===TODAY()).map(c=>({drang:c.urge,aSetup:c.a_setup,ampel:c.level})),
    erkannteMuster:patterns(trs).map(p=>p.k+': '+p.tx.replace(/<[^>]+>/g,'')),
+   marktStruktur:(()=>{const b=[...S.briefings].sort((x,y)=>y.id.localeCompare(x.id))[0];if(!b||!b.market||!b.market.instruments)return null;const o={stand:b.market.fetchedAt};
+     Object.entries(b.market.instruments).forEach(([k,inst])=>{const ms=RS.marketStructure(inst);if(!ms)return;o[k]={preis:ms.price,tag:ms.daily.dir,stunde:ms.h1.dir,widerstand:ms.levels.above,support:ms.levels.below,valueArea:ms.profile,setups:RS.setupPlan(ms,S.playbooks).map(x=>({playbook:x.playbook,stufe:x.grade,richtung:x.dir,zone:x.zone,zone2:x.zone2,ziel:x.target,warum:x.why}))}});return o})(),
    archiv:archiveContext(false),
    realitaetsCheckArchiv:(()=>{const p=PROFILE();if(!p||!S.archive_accounts.length)return null;const r=RS.realityCheck({scores:p.scores,levels:p.levels,trades:RS.archiveTrades(S.archive_accounts),rOf:()=>null,winnersStop:!!PR().stop_after_two_winners,minTrades:20,revengeMin:SET().revengeMin||15,phaseCompare:ASTATS()});return r.ready?r.items.map(i=>({dimension:i.key,selbsteinschaetzung:i.score,stufe:i.level,datenBefund:i.facts,urteil:i.verdict||'passt'})):null})(),
    branchenvergleich:(()=>{const h=S.cost_history.filter(x=>String(x.date).startsWith(TODAY().slice(0,4)));return h.length?benchRows(h).filter(r=>r.value!=null).map(r=>({kennzahl:r.label,du:r.value,schnitt:r.avg,gut:r.good,einordnung:r.level,referenz:r.ref})):null})(),

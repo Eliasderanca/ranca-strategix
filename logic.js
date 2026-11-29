@@ -1168,6 +1168,128 @@
     return { test: part('TEST'), pro: part('PRO'), hopping, groups: Object.values(groups).map((g) => ({ ...g, pnl: Math.round(g.pnl) })), from: list.length ? list.map((a) => a.first).sort()[0] : null, to: list.length ? list.map((a) => a.last).sort().pop() : null };
   };
 
+  /* ---------- Markt-Struktur: Trend, Level, Value Area, Setups ---------- */
+
+  /** Exponentieller gleitender Durchschnitt (Array gleicher Länge, Anfang mit SMA) */
+  RS.ema = (vals, n) => {
+    const out = []; const k = 2 / (n + 1); let e = null;
+    vals.forEach((v, i) => { if (i < n - 1) { out.push(null); return; } if (e == null) e = vals.slice(0, n).reduce((s, x) => s + x, 0) / n; else e = v * k + e * (1 - k); out.push(e); });
+    return out;
+  };
+
+  /**
+   * Trend aus Kerzen [[t,o,h,l,c], …]: long, wenn Schluss > EMA20 > EMA50 und EMA20 deutlich steigt (gegenüber 5 Kerzen vorher,
+   * mindestens 0,2 × Ø Kerzenspanne), short spiegelbildlich, sonst seitwärts.
+   */
+  RS.trendState = (bars, o = {}) => {
+    const fast = o.fast || 20, slow = o.slow || 50, look = o.look || 5;
+    if (!bars || bars.length < slow + look) return { dir: null, reason: 'zu wenige Kerzen' };
+    const c = bars.map((b) => b[4]), e20 = RS.ema(c, fast), e50 = RS.ema(c, slow), i = c.length - 1;
+    // Mindestabstände relativ zur durchschnittlichen Kerzenspanne, damit flache Märkte als seitwärts gelten
+    const atr = bars.slice(-14).reduce((s2, b) => s2 + (b[2] - b[3]), 0) / Math.min(14, bars.length);
+    const close = c[i], f = e20[i], sl = e50[i], slope = f - e20[i - look], gap = f - sl;
+    const rising = slope > 0.2 * atr, falling = slope < -0.2 * atr;
+    const dir = close > f && gap > 0.1 * atr && rising ? 'long' : close < f && gap < -0.1 * atr && falling ? 'short' : 'seitwärts';
+    const r2 = (x) => Math.round(x * 100) / 100;
+    const reason = dir === 'long' ? 'Kurs über EMA20 über EMA50, EMA20 steigt' : dir === 'short' ? 'Kurs unter EMA20 unter EMA50, EMA20 fällt'
+      : close > sl && close < f ? 'Kurs zwischen EMA20 und EMA50' : close > f && f < sl ? 'Kurs über EMA20, aber EMA20 unter EMA50' : close < f && f > sl ? 'Kurs unter EMA20, aber EMA20 über EMA50' : 'EMA20 flach';
+    return { dir, close: r2(close), ema20: r2(f), ema50: r2(sl), reason };
+  };
+
+  /** Swing-Hochs und -Tiefs (k Kerzen links und rechts), nächste Level über und unter dem Kurs */
+  RS.swingLevels = (bars, price, k = 3, maxEach = 2) => {
+    const highs = [], lows = [];
+    for (let i = k; i < (bars || []).length - k; i++) {
+      const h = bars[i][2], l = bars[i][3];
+      if (bars.slice(i - k, i + k + 1).every((b, j) => j === k || b[2] < h)) highs.push(h);
+      if (bars.slice(i - k, i + k + 1).every((b, j) => j === k || b[3] > l)) lows.push(l);
+    }
+    // Level, die näher als 0,05 % beieinander liegen, zählen als eines
+    const tol = price * 0.0005, pick = (arr) => arr.reduce((acc, x) => (acc.length && Math.abs(acc[acc.length - 1] - x) <= tol ? acc : [...acc, x]), []);
+    const lv = [...new Set([...highs, ...lows])];
+    const above = pick(lv.filter((x) => x > price).sort((a, b) => a - b)).slice(0, maxEach);
+    const below = pick(lv.filter((x) => x < price).sort((a, b) => b - a)).slice(0, maxEach);
+    return { above, below };
+  };
+
+  /**
+   * Value Area einer Session aus 5-Minuten-Kerzen [[t,h,l,c,v], …]. Ohne Volumen (Index) zählt Zeit am Preis (TPO).
+   * Rückgabe: { poc, vah, val, tpo }. bins: Anzahl Preisstufen.
+   */
+  RS.volumeProfile = (m5, bins = 40, share = 0.7) => {
+    if (!m5 || m5.length < 5) return null;
+    const hi = Math.max(...m5.map((b) => b[1])), lo = Math.min(...m5.map((b) => b[2]));
+    if (!(hi > lo)) return null;
+    const tpo = m5.every((b) => !num(b[4])), step = (hi - lo) / bins, vol = new Array(bins).fill(0);
+    m5.forEach((b) => {
+      const a = Math.min(bins - 1, Math.floor((b[2] - lo) / step)), z = Math.min(bins - 1, Math.floor((b[1] - lo) / step)), w = (tpo ? 1 : num(b[4])) / (z - a + 1);
+      for (let j = a; j <= z; j++) vol[j] += w;
+    });
+    let p = 0; vol.forEach((v, j) => { if (v > vol[p]) p = j; });
+    const total = vol.reduce((s, x) => s + x, 0); let lo2 = p, hi2 = p, acc = vol[p];
+    while (acc < total * share && (lo2 > 0 || hi2 < bins - 1)) {
+      const up = hi2 < bins - 1 ? vol[hi2 + 1] : -1, dn = lo2 > 0 ? vol[lo2 - 1] : -1;
+      if (up >= dn) { hi2++; acc += up; } else { lo2--; acc += dn; }
+    }
+    const r2 = (x) => Math.round(x * 100) / 100, mid = (j) => lo + (j + 0.5) * step;
+    return { poc: r2(mid(p)), vah: r2(lo + (hi2 + 1) * step), val: r2(lo + lo2 * step), high: r2(hi), low: r2(lo), tpo };
+  };
+
+  /** Playbook-Art aus Name und Beschreibung: 'profile' (Value Area / Volumenprofil) oder 'levels' (Support/Resistance) */
+  RS.playbookKind = (p) => {
+    const t = `${p.name || ''} ${p.description || ''} ${p.entry || ''}`.toLowerCase();
+    return /\bval\b|\bvah\b|volumen|value area|profil|poc/.test(t) ? 'profile' : /level|support|resist|widerstand|unterstützung/.test(t) ? 'levels' : null;
+  };
+
+  /**
+   * Struktur eines Instruments aus dem Markt-Snapshot: Trend Tag und 1 Stunde, Vortag, Stunden-Level, Value Area.
+   * inst: { d, h1, session: { m5, date } }
+   */
+  RS.marketStructure = (inst) => {
+    if (!inst || !inst.d || !inst.h1) return null;
+    const price = inst.h1.length ? inst.h1[inst.h1.length - 1][4] : inst.d[inst.d.length - 1][4];
+    const prev = inst.d.length > 1 ? inst.d[inst.d.length - 2] : null, lastD = inst.d[inst.d.length - 1];
+    return { price, daily: RS.trendState(inst.d), h1: RS.trendState(inst.h1), prevDay: prev ? { high: prev[2], low: prev[3], close: prev[4] } : null, lastDay: { high: lastD[2], low: lastD[3], close: lastD[4] },
+      levels: RS.swingLevels(inst.h1.slice(-120), price), profile: RS.volumeProfile(inst.session && inst.session.m5), sessionDate: inst.session && inst.session.date };
+  };
+
+  /**
+   * Passende Setups aus dem eigenen Playbook für die heutige Struktur. Keine Anlageberatung: nur Abgleich der eigenen Regeln.
+   * Gleichlauf Tag/Stunde -> Level-Setup in Trendrichtung (A), Volumenprofil nur mit dem Trend.
+   * Stunde seitwärts -> Volumenprofil beide Seiten zur POC (A), Level-Setup nur direkt an einem Stunden-Level (B).
+   * Gegenläufig -> nur Volumenprofil-Reaktionen, halbe Größe (B).
+   */
+  RS.setupPlan = (ms, playbooks) => {
+    if (!ms || !ms.daily || !ms.h1 || !ms.daily.dir || !ms.h1.dir) return [];
+    const pbs = (playbooks || []).filter((p) => p.active !== false);
+    const prof = pbs.find((p) => RS.playbookKind(p) === 'profile'), lev = pbs.find((p) => RS.playbookKind(p) === 'levels');
+    const D = ms.daily.dir, H = ms.h1.dir, P = ms.profile, L = ms.levels, out = [];
+    const vaPos = P ? (ms.price > P.vah ? ' Kurs liegt über der Value Area: relevant erst beim Rücklauf an den VAH.' : ms.price < P.val ? ' Kurs liegt unter der Value Area: relevant erst beim Rücklauf an den VAL.' : '') : '';
+    const aligned = D === H && D !== 'seitwärts', side = H === 'seitwärts', conflict = !aligned && !side && D !== 'seitwärts' && H !== 'seitwärts';
+    const rr = (entry, stop, target) => (entry != null && stop != null && target != null && entry !== stop ? Math.round((Math.abs(target - entry) / Math.abs(entry - stop)) * 10) / 10 : null);
+    if (lev && L) {
+      if (aligned) {
+        const long = D === 'long', zone = long ? L.below[0] : L.above[0], target = long ? L.above[0] : L.below[0], next = long ? L.below[1] : L.above[1];
+        if (zone != null) out.push({ playbook: lev.name, kind: 'levels', grade: 'A', dir: long ? 'Long' : 'Short', zone, target: target ?? null, invalid: next ?? null, rr: rr(zone, next, target), minRR: lev.minRR || null,
+          why: `Tag und Stunde ${long ? 'aufwärts' : 'abwärts'}: ${long ? 'Long am nächsten Stunden-Support' : 'Short am nächsten Stunden-Widerstand'}, Ziel nächstes Stunden-Level.` });
+      } else if (L.above[0] != null && L.below[0] != null) {
+        out.push({ playbook: lev.name, kind: 'levels', grade: 'B', dir: 'Beide', zone: L.below[0], zone2: L.above[0], target: null, invalid: null, rr: null, minRR: lev.minRR || null,
+          why: side ? 'Stunde seitwärts: nur direkt an einem Stunden-Level, nicht dazwischen (deine Ungültig-Regel).' : `Tag ${D}, Stunde ${H}: gegenläufig, nur mit klarer Minuten-Bestätigung und halber Größe.` });
+      }
+    }
+    if (prof && P) {
+      if (aligned) {
+        const long = D === 'long';
+        out.push({ playbook: prof.name, kind: 'profile', grade: 'A', dir: long ? 'Long' : 'Short', zone: long ? P.val : P.vah, target: P.poc, invalid: null, rr: null, minRR: prof.minRR || null,
+          why: `Mit dem Trend: ${long ? 'Reaktion am VAL' : 'Reaktion am VAH'} zurück zur POC. Gegen den Trend am ${long ? 'VAH' : 'VAL'} nicht handeln.${vaPos}` });
+      } else {
+        out.push({ playbook: prof.name, kind: 'profile', grade: side ? 'A' : 'B', dir: 'Beide', zone: P.val, zone2: P.vah, target: P.poc, invalid: null, rr: null, minRR: prof.minRR || null,
+          why: (side ? 'Stunde seitwärts: Reaktionen an VAL (Long) und VAH (Short) zurück zur POC passen am besten.' : `Tag ${D}, Stunde ${H}: gegenläufig. Nur Reaktionen an VAL/VAH, halbe Größe, kein Trendtrade.`) + vaPos });
+      }
+    }
+    return out.sort((a, b) => a.grade.localeCompare(b.grade));
+  };
+
   /* ---------- News-Sperre ---------- */
 
   /**
